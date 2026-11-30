@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Controle Financeiro</title>
+  <meta name="theme-color" content="#0f172a">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+</head>
+<body>
+
+  <!-- TELA DE SELEÇÃO DE USUÁRIO E SENHA -->
+  <div id="userSelectionOverlay">
+      <div id="stepSelectUser" style="display: flex; flex-direction: column; align-items: center; gap: 1.5rem;">
+          <h2 style="font-size: 1.8rem; text-align: center; color: var(--text-main);">Quem está acessando?</h2>
+          <div id="userButtons" style="display: flex; gap: 1.5rem; flex-wrap: wrap; justify-content: center;"></div>
+      </div>
+      
+      <div id="stepAddUser" style="display: none; flex-direction: column; align-items: center; gap: 1rem;">
+          <h2 style="color: var(--text-main);">Novo usuário</h2>
+          <input type="text" id="newUserName" class="login-input" maxlength="20" placeholder="Nome" autocomplete="off">
+          <input type="password" id="newUserPwd" class="login-input" placeholder="Crie sua senha (mín. 4)">
+          <div style="display: flex; gap: 1rem;">
+              <button class="btn btn-secondary" onclick="cancelAddUser()">Voltar</button>
+              <button class="btn btn-primary" id="btnAddUser" onclick="addUser()">Criar</button>
+          </div>
+      </div>
+
+      <div id="stepPassword" style="display: none; flex-direction: column; align-items: center; gap: 1rem;">
+          <h2 id="pwdTitle" style="color: var(--text-main);">Digite a Senha</h2>
+          <input type="password" id="loginPwd" class="login-input" placeholder="••••••">
+          <div style="display: flex; gap: 1rem;">
+              <button class="btn btn-secondary" onclick="cancelLogin()">Voltar</button>
+              <button class="btn btn-primary" onclick="doLogin()">Entrar</button>
+          </div>
+          <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 10px;">🔒 Área restrita. Insira sua senha de acesso.</div>
+      </div>
+  </div>
+
+  <!-- BLOQUEIO DURANTE CARREGAMENTO DA NUVEM -->
+  <div id="cloudLoadingOverlay">
+      <div class="cloud-spinner"></div>
+      <div style="font-weight:600; font-size:0.95rem;">Carregando seus dados da nuvem...</div>
+      <div style="font-size:0.75rem; color: var(--text-muted); max-width: 260px; text-align:center;">Aguarde um instante antes de editar, para não perder nenhuma alteração.</div>
+  </div>
+
+  <div id="appContainer" style="display: none; flex-direction: column; min-height: 100vh;">
+    <header>
+      <div style="display: flex; align-items: center; gap: 0.75rem;">
+        <h1 style="font-size: 1.15rem; font-weight: 700;">Controle de Gastos <span style="font-size: 0.75rem; padding: 0.2rem 0.5rem; background: rgba(56,189,248,0.15); color: var(--accent-blue); border-radius: 9999px;" id="headerYear">2026</span></h1>
+        
+        <div class="header-user-badge" onclick="switchUser()" title="Trocar de Usuário">
+          <span class="sync-indicator" id="syncDot"></span>
+          <span id="userEmailBadge">Usuário</span> &nbsp;🔄
+        </div>
+      </div>
+      <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+        <button class="btn btn-ai btn-sm" onclick="openAiModal('lancamento')">✨ IA Lançar</button>
+        <button class="btn btn-ai btn-sm" onclick="openAiModal('consultor')">🤖 IA Consultor</button>
+        <button class="btn btn-secondary btn-sm" onclick="toggleTheme()">🌓 Tema</button>
+        <button class="btn btn-secondary btn-sm" onclick="openCatModal()">🏷️ Categorias</button>
+        <button class="btn btn-secondary btn-sm" onclick="openPayModal()">💵 Formas Pgto</button>
+        <button class="btn btn-secondary btn-sm" onclick="openCardModal()" style="color: var(--accent-yellow);">💳 Cartões</button>
+        <button class="btn btn-secondary btn-sm" onclick="openPwdModal()">🔑 Senha</button>
+        <button class="btn btn-secondary btn-sm" onclick="launchFerias()">🏖️ Férias</button>
+        <button class="btn btn-secondary btn-sm" onclick="launch13()">🎁 13º</button>
+        <button class="btn btn-secondary btn-sm" onclick="exportDataJSON()">📥 Backup</button>
+        <label class="btn btn-secondary btn-sm" style="cursor: pointer;">📤 Restaurar<input type="file" id="importInput" accept=".json" style="display:none;" onchange="importDataJSON(event)"></label>
+        <button class="btn btn-secondary btn-sm" onclick="restoreAutoBackup()" title="Recupera a última versão salva automaticamente na nuvem, antes da última gravação">🛟 Backup Automático</button>
+        <button class="btn btn-secondary btn-sm" onclick="exportCSV()">📊 CSV</button>
+        <button class="btn btn-danger btn-sm" onclick="confirmResetCache()">🧹 Resetar Tudo</button>
+        <button class="btn btn-danger btn-sm" onclick="confirmDeleteUser()">🗑️ Excluir perfil</button>
+      </div>
+    </header>
+
+    <div class="nav-bar">
+      <div style="display: flex; align-items: center; gap: 0.5rem;">
+        <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-muted);">ANO:</span>
+        <select id="yearSelect" onchange="changeYear(this.value)" style="font-weight: 700;"></select>
+        <button class="btn btn-primary btn-sm" onclick="openNewYearModal()">+ Novo Ano</button>
+        <button class="btn btn-danger btn-sm" onclick="deleteCurrentYear()">🗑️ Excluir Ano</button>
+      </div>
+      <div class="month-tabs" id="monthTabs"></div>
+    </div>
+
+    <main class="main-container">
+      
+      <div class="real-balance-banner">
+        <div>
+          <h3 style="margin: 0; color: var(--text-muted); font-size: 0.85rem; text-transform: uppercase; margin-bottom: 0.25rem;">💰 Saldo Real em Conta (Hoje)</h3>
+          <div style="font-size: 2rem; font-weight: 700; color: var(--accent-green);" id="saldoRealConta">R$ 0,00</div>
+        </div>
+        <div style="text-align: right; color: var(--text-muted); font-size: 0.8rem; line-height: 1.4;">
+          Soma das receitas recebidas até <strong>hoje (<span id="hojeLabel"></span>)</strong><br>
+          (-) Contas já marcadas como <strong style="color:var(--accent-green);">PAGO</strong>.
+        </div>
+      </div>
+
+      <div id="monthView" style="display: flex; flex-direction: column; gap: 1.25rem;">
+        
+        <section class="kpi-grid">
+          <div class="kpi-card kpi-prev">
+            <div class="kpi-title"><span>Saldo Anterior</span><span>⏮️</span></div>
+            <div class="kpi-value" id="kpiPrevBalance" style="color: var(--accent-blue);">R$ 0,00</div>
+            <div class="kpi-subtext">Sobra de meses passados</div>
+          </div>
+          <div class="kpi-card kpi-incomes">
+            <div class="kpi-title"><span>Total Entradas</span><span>💰</span></div>
+            <div class="kpi-value" id="kpiIncomes" style="color: var(--accent-green);">R$ 0,00</div>
+            <div class="kpi-subtext">Salários e Rendas do mês</div>
+          </div>
+          <div class="kpi-card kpi-expenses">
+            <div class="kpi-title"><span>Total Saídas</span><span>💳</span></div>
+            <div class="kpi-value" id="kpiExpenses" style="color: var(--accent-red);">R$ 0,00</div>
+            <div class="kpi-subtext" id="kpiCount">0 contas</div>
+          </div>
+          <div class="kpi-card" id="kpiBalanceCard">
+            <div class="kpi-title"><span>Saldo Disponível</span><span id="kpiBalanceIcon">📊</span></div>
+            <div class="kpi-value" id="kpiBalance">R$ 0,00</div>
+            <div class="kpi-subtext" id="kpiBalanceSub">Anterior + Entradas - Saídas</div>
+          </div>
+          <div class="kpi-card kpi-pending">
+            <div class="kpi-title"><span>Total À Pagar</span><span>⏳</span></div>
+            <div class="kpi-value" id="kpiPending" style="color: var(--accent-yellow);">R$ 0,00</div>
+            <div class="kpi-subtext" id="kpiPendingCount">0 pendentes</div>
+          </div>
+        </section>
+
+        <!-- POTES DE PLANEJAMENTO EM CASCATA DINÂMICOS -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem;">
+            <div class="plan-box" id="boxCiclo1">
+              <h4 style="color: var(--accent-blue); margin-bottom: 8px;" class="flex-between">
+                <span id="nameC1">🗓️ Ciclo 1</span> <span style="font-size: 0.75rem; color: var(--text-muted);" id="subTitleC1">Até dia <span id="lblDate1"></span></span>
+              </h4>
+              <div class="flex-between" style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 2px;">
+                <span>Entrada: <strong id="planInc1" style="color: var(--accent-green);">R$ 0,00</strong></span>
+                <span>Saída: <strong id="planExp1" style="color: var(--accent-red);">R$ 0,00</strong></span>
+              </div>
+              <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 8px; min-height: 14px;" id="planAnt1"></div>
+              <div style="font-size: 1.1rem; font-weight: 700;">Restante: <span id="planBal1">R$ 0,00</span></div>
+            </div>
+            
+            <div class="plan-box" id="boxCiclo2">
+              <h4 style="color: var(--accent-yellow); margin-bottom: 8px;" class="flex-between">
+                <span id="nameC2">🗓️ Ciclo 2</span> <span style="font-size: 0.75rem; color: var(--text-muted);">Do <span id="lblDate2A"></span> ao <span id="lblDate2B"></span></span>
+              </h4>
+              <div class="flex-between" style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 2px;">
+                <span>Entrada: <strong id="planInc2" style="color: var(--accent-green);">R$ 0,00</strong></span>
+                <span>Saída: <strong id="planExp2" style="color: var(--accent-red);">R$ 0,00</strong></span>
+              </div>
+              <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 8px; min-height: 14px;" id="planAnt2"></div>
+              <div style="font-size: 1.1rem; font-weight: 700;">Restante: <span id="planBal2">R$ 0,00</span></div>
+            </div>
+            
+            <div class="plan-box" id="boxCiclo3">
+              <h4 style="color: var(--accent-purple); margin-bottom: 8px;" class="flex-between">
+                <span id="nameC3">🗓️ Ciclo 3</span> <span style="font-size: 0.75rem; color: var(--text-muted);">Dia <span id="lblDate3"></span> em diante</span>
+              </h4>
+              <div class="flex-between" style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 2px;">
+                <span>Entrada: <strong id="planInc3" style="color: var(--accent-green);">R$ 0,00</strong></span>
+                <span>Saída: <strong id="planExp3" style="color: var(--accent-red);">R$ 0,00</strong></span>
+              </div>
+              <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 8px; min-height: 14px;" id="planAnt3"></div>
+              <div style="font-size: 1.1rem; font-weight: 700;">Restante: <span id="planBal3">R$ 0,00</span></div>
+            </div>
+        </div>
+
+        <div class="dashboard-grid">
+          <div style="display: flex; flex-direction: column; gap: 1.25rem;">
+            
+            <div class="content-card">
+              <div class="card-header">
+                <h2 style="font-size: 0.95rem;">📥 Receitas</h2>
+                <button class="btn btn-success btn-sm" onclick="openIncomeModal()">+ Receita</button>
+              </div>
+              <div class="card-body">
+                <div id="incomesList"></div>
+                <div class="flex-between" style="margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px dashed var(--border-color); font-weight: 700;">
+                  <span>Total Receitas:</span>
+                  <span id="incomeTotalFooter" style="color: var(--accent-green);">R$ 0,00</span>
+                </div>
+              </div>
+            </div>
+            
+            <div class="content-card">
+              <div class="card-header">
+                <h2 style="font-size: 0.95rem;">📊 Gastos por Categoria</h2>
+                <button class="btn btn-ai btn-sm" onclick="openAiModal('faxina')" title="Reclassificar categorias com IA">✨ Faxina IA</button>
+              </div>
+              <div class="card-body">
+                <div id="categoriesList"></div>
+                <div class="flex-between" style="margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px dashed var(--border-color); font-weight: 700; font-size: 0.85rem;">
+                  <span>Total Categorizado:</span>
+                  <span id="catTotalFooter">R$ 0,00</span>
+                </div>
+              </div>
+            </div>
+            
+            <div class="content-card">
+              <div class="card-header">
+                <h2 style="font-size: 0.95rem;">💳 Limite dos Cartões</h2>
+              </div>
+              <div class="card-body" id="limitsList">
+                <div style="font-size:0.8rem; color:var(--text-muted); text-align:center;">Nenhum limite configurado nos cartões.</div>
+              </div>
+            </div>
+
+          </div>
+
+          <div class="content-card">
+            <div class="card-header">
+              <h2 style="font-size: 0.95rem;">📑 Saídas de <span id="monthTitle" style="color: var(--accent-blue);"></span></h2>
+              <div style="display: flex; gap: 0.4rem;">
+                <button class="btn btn-ai btn-sm" onclick="openAiModal('auditoria')">🔍 Auditoria IA</button>
+                <button class="btn btn-primary btn-sm" onclick="openExpenseModal()">+ Nova Despesa</button>
+              </div>
+            </div>
+            <div class="table-toolbar">
+              <div style="display: flex; gap: 0.4rem; flex-wrap: wrap; flex: 1;">
+                <input type="text" id="searchTable" placeholder="🔍 Buscar..." oninput="renderTable()" style="min-width: 170px;">
+                <select id="filterCat" onchange="renderTable()"></select>
+                <select id="filterPay" onchange="renderTable()"></select>
+                <select id="filterStat" onchange="renderTable()">
+                  <option value="">Todos Status</option>
+                  <option value="PAGO">Pago</option>
+                  <option value="À PAGAR">À Pagar</option>
+                  <option value="GUARDADO">Guardado</option>
+                  <option value="NÃO APLICÁVEL">Não Aplicável</option>
+                </select>
+                <button class="btn btn-success btn-sm" onclick="openBulkPayModal()">💳 Pagar Fatura Lote</button>
+              </div>
+              <div class="flex-between" style="gap: 0.5rem;">
+                <span id="tableCount" style="font-size: 0.75rem; color: var(--text-muted); font-weight: 600;">0 itens</span>
+                <button class="btn btn-secondary btn-sm" onclick="clearFilters()">↺ Limpar</button>
+              </div>
+            </div>
+            <div class="table-container">
+              <table>
+                <thead>
+                  <tr>
+                    <th onclick="sortTable('formaPgto')">Forma Pgto ⇅</th>
+                    <th onclick="sortTable('descricao')">Descrição ⇅</th>
+                    <th onclick="sortTable('categoria')">Categoria ⇅</th>
+                    <th onclick="sortTable('valor')">Valor (R$) ⇅</th>
+                    <th onclick="sortTable('dataDespesa')">Compra ⇅</th>
+                    <th onclick="sortTable('vencimento')">Vencimento ⇅</th>
+                    <th onclick="sortTable('status')">Status ⇅</th>
+                    <th onclick="sortTable('parcela')">Parcela ⇅</th>
+                    <th>Obs</th>
+                    <th style="text-align: right;">Ações</th>
+                  </tr>
+                </thead>
+                <tbody id="expenseTableBody"></tbody>
+              </table>
+            </div>
+            <div class="flex-between" style="padding: 0.75rem 1.15rem; background-color: var(--bg-secondary); border-top: 1px solid var(--border-color); font-size: 0.8rem;">
+              <span style="color: var(--text-muted);">💡 <em>Clique no botão de status para alternar!</em></span>
+              <div style="font-weight: 700;">Total Filtrado: <span id="filteredTotalVal" style="color: var(--accent-blue);">R$ 0,00</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="annualView" style="display: none; flex-direction: column; gap: 1.25rem;">
+        <section class="kpi-grid">
+          <div class="kpi-card kpi-incomes"><div class="kpi-title"><span>Entradas Anuais</span></div><div class="kpi-value" id="annIncomes" style="color: var(--accent-green);">R$ 0,00</div></div>
+          <div class="kpi-card kpi-expenses"><div class="kpi-title"><span>Despesas Anuais</span></div><div class="kpi-value" id="annExpenses" style="color: var(--accent-red);">R$ 0,00</div></div>
+          <div class="kpi-card"><div class="kpi-title"><span>Saldo Acumulado</span></div><div class="kpi-value" id="annBalance">R$ 0,00</div></div>
+        </section>
+        <div class="content-card">
+          <div class="card-header"><h2>📊 Resumo dos 12 Meses</h2></div>
+          <div style="overflow-x: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Mês</th><th>Entradas</th><th>Saídas</th><th>Saldo</th><th>% Gasto</th><th>Pago</th><th>Pendente</th><th>Ação</th>
+                </tr>
+              </thead>
+              <tbody id="annualTableBody"></tbody>
+              <tfoot id="annualTableFoot" style="font-weight: 700; background: var(--bg-tertiary);"></tfoot>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="investView" style="display: none; flex-direction: column; gap: 1.25rem;">
+        <div class="kpi-card kpi-saved" style="text-align:center; padding: 3rem;">
+          <div class="kpi-title" style="justify-content:center;"><span>Patrimônio / Reservas Acumuladas</span></div>
+          <div class="kpi-value" id="invTotal" style="font-size: 3rem; color: var(--accent-blue);">R$ 0,00</div>
+        </div>
+        <div class="content-card">
+            <div class="card-header"><h2>Extrato de Aportes</h2></div>
+            <div class="table-container">
+              <table>
+                <thead>
+                  <tr><th>Data</th><th>Descrição</th><th>Onde</th><th>Valor</th><th>Status</th></tr>
+                </thead>
+                <tbody id="investTableBody"></tbody>
+              </table>
+            </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL CENTRAL DO GEMINI IA -->
+  <div class="modal-overlay" id="aiModal">
+    <div class="modal-box" style="max-width: 680px;">
+      <div class="modal-header" style="background: linear-gradient(90deg, rgba(56,189,248,0.12), rgba(168,85,247,0.12));">
+        <h3 style="display: flex; align-items: center; gap: 0.5rem;">✨ Assistente Financeiro Gemini</h3>
+        <button class="btn btn-secondary btn-icon" onclick="closeModal('aiModal')">✕</button>
+      </div>
+      
+      <div class="ai-tabs">
+        <button class="ai-tab active" id="tabAiLancamento" onclick="switchAiTab('lancamento')">📸 Lançar (Texto / Foto / PDF / Áudio)</button>
+        <button class="ai-tab" id="tabAiConsultor" onclick="switchAiTab('consultor')">💬 Consultor & Simulador</button>
+        <button class="ai-tab" id="tabAiAuditoria" onclick="switchAiTab('auditoria')">🔍 Auditoria & Faxina</button>
+      </div>
+
+      <div class="modal-body" id="aiBodyLancamento">
+        <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.4;">
+          Descreva uma compra/receita, grave um áudio, cole o extrato do banco ou anexe uma <strong>foto/PDF de fatura ou comprovante PIX</strong>. O Gemini extrai tudo, escolhe a categoria e aplica o vencimento do seu cartão.
+        </p>
+        <textarea id="aiPromptInput" rows="3" placeholder="Ex: Gastei 185,50 no mercado hoje no Nubank em 2x, ou cole aqui as linhas copiadas da fatura..."></textarea>
+        
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
+          <label class="btn btn-secondary btn-sm" style="cursor: pointer;">
+            📎 Anexar Foto ou PDF
+            <input type="file" id="aiFileInput" accept="image/*,application/pdf" style="display: none;" onchange="handleAiFileSelect(event)">
+          </label>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnAiMic" onclick="toggleAiVoiceRecord()">🎙️ Falar Áudio</button>
+          <span id="aiAttachmentBadge" style="font-size: 0.78rem; color: var(--accent-blue); font-weight: 600;"></span>
+        </div>
+
+        <button type="button" class="btn btn-ai" id="btnAiExtrair" style="justify-content: center; padding: 0.65rem;" onclick="runAiExtract()">✨ Processar com Gemini</button>
+
+        <div id="aiExtractPreview" style="display: none; flex-direction: column; gap: 0.6rem; margin-top: 0.5rem; padding-top: 0.75rem; border-top: 1px dashed var(--border-color);">
+          <div class="flex-between">
+            <strong style="font-size: 0.85rem; color: var(--accent-green);">✅ Lançamentos identificados (revise antes de salvar):</strong>
+            <button type="button" class="btn btn-success btn-sm" onclick="confirmAiItems()">💾 Salvar Todos no Sistema</button>
+          </div>
+          <div id="aiExtractList" style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 240px; overflow-y: auto;"></div>
+        </div>
+      </div>
+
+      <div class="modal-body" id="aiBodyConsultor" style="display: none;">
+        <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="askAiQuick('Faça um Raio-X completo do meu mês atual e aponte onde posso economizar.')">📊 Raio-X do Mês</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="askAiQuick('Analise o equilíbrio entre meus Ciclos 1, 2 e 3 deste mês e sugira como evitar saldo negativo.')">⚖️ Otimizar Ciclos</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="askAiQuick('Simule: se eu fizer uma compra de R$ 900 em 3x hoje, qual cartão tem limite e como ficam os próximos meses?')">💳 Simular Compra</button>
+        </div>
+        <div id="aiChatHistory" class="ai-chat-box">
+          <div class="ai-msg-bot">Olá! Já estou lendo os números do mês de <strong><span id="aiChatMonthRef"></span></strong> (saldo anterior, ciclos, cartões e despesas). O que você quer simular ou analisar?</div>
+        </div>
+        <div style="display: flex; gap: 0.5rem;">
+          <input type="text" id="aiChatInput" style="flex: 1;" placeholder="Pergunte sobre seus gastos, parcelas ou simulações..." onkeydown="if(event.key==='Enter') sendAiChat()">
+          <button type="button" class="btn btn-ai" id="btnAiChatSend" onclick="sendAiChat()">Enviar</button>
+        </div>
+      </div>
+
+      <div class="modal-body" id="aiBodyAuditoria" style="display: none;">
+        <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.4;">
+          A IA analisa o mês atual comparando com o mês anterior para encontrar contas esquecidas, possíveis duplicatas e despesas que podem ser recategorizadas.
+        </p>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <button type="button" class="btn btn-ai" id="btnAiAudit" onclick="runAiAudit()">🔍 Detectar Esquecimentos e Duplicatas</button>
+          <button type="button" class="btn btn-secondary" id="btnAiRecat" onclick="runAiRecategorize()">🏷️ Sugerir Categorias Melhores</button>
+        </div>
+        <div id="aiAuditResult" style="margin-top: 0.5rem; font-size: 0.85rem; line-height: 1.5; max-height: 300px; overflow-y: auto;"></div>
+      </div>
+
+      <div class="modal-footer">
+        <span style="font-size: 0.72rem; color: var(--text-muted); margin-right: auto;">🔒 Conectado via Cloudflare Worker Seguro</span>
+        <button type="button" class="btn btn-secondary" onclick="closeModal('aiModal')">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE SENHA -->
+  <div class="modal-overlay" id="pwdModal">
+    <div class="modal-box" style="max-width: 400px;">
+        <div class="modal-header"><h3>Configurar Senha Pessoal</h3><button class="btn btn-secondary btn-icon" onclick="closeModal('pwdModal')">✕</button></div>
+        <div class="modal-body">
+            <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Nova Senha</label><input type="password" id="newPwd" style="width: 100%;"></div>
+            <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 10px;">Esta senha será sincronizada na nuvem para todos os seus dispositivos.</p>
+        </div>
+        <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal('pwdModal')">Cancelar</button><button class="btn btn-success" onclick="savePassword()">Salvar</button></div>
+    </div>
+  </div>
+
+  <!-- MODAL DE DESPESA -->
+  <div class="modal-overlay" id="expenseModal">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="expModalTitle">Nova Despesa</h3>
+        <button class="btn btn-secondary btn-icon" onclick="closeModal('expenseModal')">✕</button>
+      </div>
+      <form id="expenseForm" onsubmit="handleExpenseSubmit(event)" novalidate>
+        <input type="hidden" id="expId">
+        <div class="modal-body">
+          <div>
+            <label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Descrição *</label>
+            <input type="text" id="expDesc" style="width: 100%;" required>
+          </div>
+          
+          <div class="form-row-2">
+            <div>
+              <label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Valor (R$) *</label>
+              <input type="number" step="0.01" min="0.01" id="expVal" style="width: 100%;" required>
+            </div>
+            <div>
+              <label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Categoria *</label>
+              <input type="text" id="expCat" list="catList" style="width: 100%;" required>
+              <datalist id="catList"></datalist>
+            </div>
+          </div>
+          
+          <div class="form-row-2">
+            <div>
+              <label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Forma Pgto / Cartão *</label>
+              <select id="expPay" style="width: 100%;" onchange="autoCalcVencimento()" required></select>
+            </div>
+            <div>
+              <label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Status</label>
+              <select id="expStat" style="width: 100%;">
+                <option value="PAGO">PAGO</option>
+                <option value="À PAGAR" selected>À PAGAR</option>
+                <option value="GUARDADO">GUARDADO</option>
+                <option value="NÃO APLICÁVEL">NÃO APLICÁVEL</option>
+              </select>
+            </div>
+          </div>
+          
+          <div class="form-row-2">
+            <div>
+              <label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Data da Compra</label>
+              <input type="date" id="expDataDespesa" style="width: 100%;" onchange="autoCalcVencimento()">
+            </div>
+            <div>
+              <label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">📅 Data Vencimento *</label>
+              <input type="date" id="expVencDate" style="width: 100%;" required>
+            </div>
+          </div>
+          
+          <div class="form-row-2" id="rowParcObs">
+            <div id="standaloneParcWrap">
+              <label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Parcela (Ex: 1/12)</label>
+              <input type="text" id="expParc" style="width: 100%;">
+            </div>
+            <div id="obsWrap">
+              <label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Observações</label>
+              <input type="text" id="expObs" style="width: 100%;">
+            </div>
+          </div>
+
+          <div id="cashbackWrap" style="background: var(--bg-tertiary); padding: 0.75rem; border-radius: 0.5rem; margin-top: 0.75rem; border: 1px dashed var(--accent-green);">
+            <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600; color: var(--accent-green);">
+              <input type="checkbox" id="expHasCashback" onchange="toggleCashbackFields(this.checked)">
+              🤑 Receber Cashback nesta compra
+            </label>
+            <div id="cashbackFields" style="display: none; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border-color);">
+              <div>
+                <label style="font-size: 0.75rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Tipo:</label>
+                <select id="cbType" style="width: 100%;">
+                  <option value="percent">% Porcentagem</option>
+                  <option value="fixed">R$ Fixo</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size: 0.75rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Valor / %:</label>
+                <input type="number" step="0.01" min="0" id="cbValue" style="width: 100%;">
+              </div>
+              <div style="grid-column: span 2;">
+                <label style="font-size: 0.75rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Data que entra na conta:</label>
+                <input type="date" id="cbDate" style="width: 100%;">
+              </div>
+            </div>
+          </div>
+
+          <div id="editModeWrap" style="display: none; background: #fff3cd; padding: 0.75rem; border-radius: 0.5rem; margin-top: 0.75rem; border: 1px solid #ffeeba;">
+            <p style="margin: 0 0 5px 0; color: #856404; font-weight: 700;">✏️ Opções de Edição</p>
+            <div style="display: flex; flex-direction: column; gap: 5px;">
+              <label style="cursor: pointer; color: #856404; display: flex; gap: 5px;"><input type="radio" name="bulkEdit" value="single" checked> Alterar só este mês</label>
+              <label style="cursor: pointer; color: #856404; display: flex; gap: 5px;"><input type="radio" name="bulkEdit" value="future"> Alterar este e futuros</label>
+            </div>
+          </div>
+
+          <div id="repeatWrap" style="background: var(--bg-tertiary); padding: 0.75rem; border-radius: 0.5rem; margin-top: 0.75rem; border: 1px dashed var(--border-color);">
+            <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600;">
+              <input type="checkbox" id="expRepeat" onchange="toggleRepeatFields(this.checked)">🔁 Replicar próximos meses
+            </label>
+            <div id="repFields" style="display: none; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border-color);">
+              <div style="grid-column: span 2; display: flex; gap: 15px;">
+                <label style="cursor: pointer; display: flex; gap: 4px;"><input type="radio" name="repType" value="fixed" checked onchange="toggleRepType()"> Conta Fixa</label>
+                <label style="cursor: pointer; display: flex; gap: 4px;"><input type="radio" name="repType" value="installments" onchange="toggleRepType()"> Parcelado</label>
+              </div>
+              <div id="repFixedFields" style="grid-column: span 2;">
+                <label style="font-size: 0.75rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Repetir por quantos meses?</label>
+                <input type="number" min="2" max="360" id="repMonths" value="12" style="width: 100%;">
+              </div>
+              <div id="repInstFields" style="display: none; grid-column: span 2; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+                <div><label style="font-size: 0.75rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Total Parcelas:</label><input type="number" id="repTotal" value="12" style="width: 100%;"></div>
+                <div><label style="font-size: 0.75rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Parcela Inicial:</label><input type="number" id="repStart" value="1" style="width: 100%;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('expenseModal')">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar Despesa</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="partialPayModal">
+      <div class="modal-box" style="max-width: 400px;">
+          <div class="modal-header"><h3>💵 Pagamento Parcial</h3><button class="btn btn-secondary btn-icon" onclick="closeModal('partialPayModal')">✕</button></div>
+          <div class="modal-body">
+              <input type="hidden" id="partialPayId">
+              <p style="margin: 0; font-weight: 700;" id="partialPayDesc"></p>
+              <p style="margin: 0; font-size: 0.85rem; color: var(--text-muted);">Valor atual: <strong id="partialPayTotal" style="color: var(--accent-red);"></strong></p>
+              <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Quanto você pagou agora?</label><input type="number" step="0.01" min="0" inputmode="decimal" id="partialPayVal" oninput="partialPayCalc('paid')" style="width: 100%;" placeholder="Ex: 1700,00"></div>
+              <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">…ou quanto ainda falta pagar?</label><input type="number" step="0.01" min="0" inputmode="decimal" id="partialRestVal" oninput="partialPayCalc('rest')" style="width: 100%;" placeholder="Ex: 634,57"></div>
+              <p style="font-size: 0.8rem; color: var(--text-muted); margin: 0;">O valor pago vira uma linha <strong>PAGO</strong> (sai do saldo real) e esta despesa fica só com o que falta, continuando <strong>À PAGAR</strong>. O total do mês não muda.</p>
+          </div>
+          <div class="modal-footer"><button type="button" class="btn btn-secondary" onclick="closeModal('partialPayModal')">Cancelar</button><button type="button" class="btn btn-success" onclick="confirmPartialPay()">Confirmar</button></div>
+      </div>
+  </div>
+
+  <div class="modal-overlay" id="bulkPayModal">
+      <div class="modal-box" style="max-width: 400px;">
+          <div class="modal-header"><h3>💳 Pagar Fatura Lote</h3><button class="btn btn-secondary btn-icon" onclick="closeModal('bulkPayModal')">✕</button></div>
+          <div class="modal-body">
+              <p style="font-size: 0.85rem; color: var(--text-muted);">Marcará como PAGO as contas pendentes deste cartão no mês atual (<span id="bulkPayMonthLabel" style="font-weight:bold; color:var(--accent-blue);"></span>).</p>
+              <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Cartão</label><select id="bulkPayCardSelect" style="width: 100%;"></select></div>
+          </div>
+          <div class="modal-footer"><button type="button" class="btn btn-secondary" onclick="closeModal('bulkPayModal')">Cancelar</button><button type="button" class="btn btn-success" onclick="executeBulkPay()">Confirmar</button></div>
+      </div>
+  </div>
+
+  <!-- MODAL DE RECEITA -->
+  <div class="modal-overlay" id="incomeModal">
+    <div class="modal-box" style="max-width: 400px;">
+      <div class="modal-header"><h3 id="incModalTitle">Receita</h3><button class="btn btn-secondary btn-icon" onclick="closeModal('incomeModal')">✕</button></div>
+      <form id="incomeForm" onsubmit="handleIncomeSubmit(event)" novalidate>
+        <input type="hidden" id="incIdx" value="-1">
+        <div class="modal-body">
+          <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Nome *</label><input type="text" id="incName" style="width: 100%;" required></div>
+          <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Valor (R$) *</label><input type="number" step="0.01" min="0.01" id="incVal" style="width: 100%;" required></div>
+          <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Data *</label><input type="date" id="incDate" style="width: 100%;" required></div>
+          <div style="display: flex; gap: 5px; margin-top: 5px;">
+              <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" onclick="autoFillIncome('Salário')">Salário</button>
+              <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" onclick="autoFillIncome('Adiantamento')">Adiantam.</button>
+              <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" onclick="autoFillIncome('Flash')">Flash</button>
+          </div>
+          <label style="font-size: 0.8rem; color: var(--text-muted); cursor: pointer; margin-top: 10px; display:block;"><input type="checkbox" id="incAll"> Aplicar em todos os meses do ano</label>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn btn-secondary" onclick="closeModal('incomeModal')">Cancelar</button><button type="submit" class="btn btn-success">Salvar</button></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL DE ANO -->
+  <div class="modal-overlay" id="yearModal">
+    <div class="modal-box" style="max-width: 400px;">
+        <div class="modal-header"><h3>Novo Ano</h3><button class="btn btn-secondary btn-icon" onclick="closeModal('yearModal')">✕</button></div>
+        <form id="yearForm" onsubmit="handleYearSubmit(event)" novalidate>
+            <div class="modal-body">
+                <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Ano (ex: 2027) *</label><input type="number" id="yearNum" min="2020" max="2050" style="width: 100%;" required></div>
+                <div style="display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem;"><label><input type="radio" name="yType" value="zero" checked> Criar zerado</label><label><input type="radio" name="yType" value="copy"> Copiar contas de outro ano</label></div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-secondary" onclick="closeModal('yearModal')">Cancelar</button><button type="submit" class="btn btn-primary">Criar Ano</button></div>
+        </form>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="catModal">
+    <div class="modal-box">
+        <div class="modal-header"><h3>Categorias</h3><button class="btn btn-secondary btn-icon" onclick="closeModal('catModal')">✕</button></div>
+        <div class="modal-body">
+            <div style="display: flex; gap: 0.5rem;"><input type="text" id="catNewName" placeholder="Nova..." style="flex: 1;"><input type="color" id="catNewCol" value="#38bdf8" style="width: 40px; padding: 0; cursor: pointer;"><button class="btn btn-primary btn-sm" type="button" onclick="addCatBtn()">+ Add</button></div>
+            <div id="catListWrap" style="display: flex; flex-direction: column; gap: 0.4rem; max-height: 250px; overflow-y: auto; margin-top: 0.5rem;"></div>
+        </div>
+        <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal('catModal')">Fechar</button></div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="payModal">
+    <div class="modal-box">
+        <div class="modal-header"><h3>Formas de Pagamento</h3><button class="btn btn-secondary btn-icon" onclick="closeModal('payModal')">✕</button></div>
+        <div class="modal-body">
+            <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 10px;">Para cartões com vencimento, use o botão "💳 Cartões".</div>
+            <div style="display: flex; gap: 0.5rem;"><input type="text" id="payNewName" placeholder="Ex: Pix..." style="flex: 1;"><button class="btn btn-primary btn-sm" type="button" onclick="addPay()">+ Add</button></div>
+            <div id="payListWrap" style="display: flex; flex-direction: column; gap: 0.4rem; max-height: 250px; overflow-y: auto; margin-top: 0.5rem;"></div>
+        </div>
+        <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal('payModal')">Fechar</button></div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="cardModal">
+    <div class="modal-box" style="max-width: 600px;">
+      <div class="modal-header"><h3>Configurar Cartões</h3><button class="btn btn-secondary btn-icon" onclick="closeModal('cardModal')">✕</button></div>
+      <div class="modal-body">
+        <form id="cardForm" onsubmit="saveCardFromModal(event)" style="display: flex; flex-direction: column; gap: 10px; background: var(--bg-tertiary); padding: 15px; border-radius: 8px; border: 1px solid var(--border-color); margin-bottom: 10px;">
+          <input type="hidden" id="cardIdToEdit" value="">
+          <div class="form-row-2">
+              <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Nome</label><input type="text" id="cardName" style="width: 100%;" required></div>
+              <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Cobrança</label><select id="cardType" style="width: 100%;" onchange="toggleCardTypeUI()"><option value="fixed">Fatura Fixa</option><option value="rolling">X dias após a compra</option></select></div>
+          </div>
+          <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Limite Total (Opcional)</label><input type="number" id="cardLimit" step="0.01" style="width: 100%;"></div>
+          <div id="cardFixedFields" class="form-row-2">
+              <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Dia Fechamento</label><input type="number" id="closingDay" min="1" max="31" style="width: 100%;"></div>
+              <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Dia Vencimento</label><input type="number" id="dueDay" min="1" max="31" style="width: 100%;"></div>
+          </div>
+          <div id="cardRollingFields" style="display: none;">
+              <div><label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Cobra após quantos dias?</label><input type="number" id="rollingDays" min="1" max="90" value="30" style="width: 100%;"></div>
+          </div>
+          <button type="submit" class="btn btn-success" style="justify-content: center; margin-top: 5px;" id="btnSalvarCartao">+ Salvar Cartão</button>
+        </form>
+        <div id="cardListWrap" style="display: flex; flex-direction: column; gap: 0.4rem; max-height: 200px; overflow-y: auto;"></div>
+      </div>
+      <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal('cardModal')">Fechar</button></div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="customDialogModal" style="z-index: 100000;">
+    <div class="modal-box" style="max-width: 400px;">
+        <div class="modal-header"><h3 id="dialogTitle" class="flex-between">Aviso</h3><button class="btn btn-secondary btn-icon" onclick="closeCustomDialog()">✕</button></div>
+        <div class="modal-body"><p id="dialogMessage" style="font-size: 0.9rem; line-height: 1.5;"></p></div>
+        <div class="modal-footer" id="dialogFooter"></div>
+    </div>
+  </div>
+
+  <div id="toast">Alterações salvas!</div>
+
+  <script src="app.js"></script>
+  <script src="gemini.js"></script>
+</body>
+</html>

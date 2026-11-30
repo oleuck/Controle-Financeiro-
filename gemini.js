@@ -29,16 +29,16 @@ function saveAiModelMode(mode) {
 function getModelQueue(taskType = "light") {
   const mode = getAiModelMode();
   if (mode === "pro") {
-    return ["gemini-2.5-pro", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"];
+    return ["gemini-4-hydrogen", "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-2.5-flash"];
   }
   if (mode === "fast") {
-    return ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-2.5-pro"];
+    return ["gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-4-hydrogen", "gemini-2.5-flash"];
   }
-  // Modo AUTO: tarefas pesadas (RH/Férias e Consultor) começam no Pro/Hydrogen; tarefas rápidas no Flash
+  // Modo AUTO: tarefas pesadas (RH/Férias e Consultor) começam no Hydrogen; tarefas rápidas no Flash Lite 3.5
   if (taskType === "heavy") {
-    return ["gemini-2.5-pro", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-latest"];
+    return ["gemini-4-hydrogen", "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-2.5-flash"];
   }
-  return ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-2.5-pro"];
+  return ["gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-4-hydrogen", "gemini-2.5-flash"];
 }
 
 function setAiFooterStatus(msg, isError = false) {
@@ -127,7 +127,7 @@ async function callGeminiWorker(contents, systemInstruction = null, isJson = fal
     }
   }
 
-  setAiFooterStatus("❌ Todos os modelos da fila estavam ocupados. Tente novamente em instantes.", true);
+  setAiFooterStatus("❌ Todos os modelos da fila falharam ou estavam ocupados.", true);
   throw lastError || new Error("Falha ao comunicar com a IA.");
 }
 

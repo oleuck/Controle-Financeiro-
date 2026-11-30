@@ -1,40 +1,132 @@
 const GEMINI_WORKER_URL = "https://gemini-financas.otavioleuck2.workers.dev";
 
-let aiAttachedMedia = null; // { mimeType, data (base64), label }
+let aiAttachedFiles = []; // [{ mimeType, data, label, kind }]
 let aiMediaRecorder = null;
 let aiAudioChunks = [];
 let aiExtractedItems = [];
 let aiChatMessages = [];
 
-async function callGeminiWorker(contents, systemInstruction = null, isJson = false) {
-  const payload = {
-    model: "gemini-2.5-flash",
-    contents
-  };
-  if (systemInstruction) {
-    payload.systemInstruction = { parts: [{ text: systemInstruction }] };
-  }
-  if (isJson) {
-    payload.generationConfig = { responseMimeType: "application/json" };
-  }
+let aiRhFiles = []; // [{ mimeType, data, label }]
+let aiRhPlan = null; // { resumoExplicacao, observacoesImportantes, acoes: [...] }
 
-  const res = await fetch(GEMINI_WORKER_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Erro (${res.status}): ${errText}`);
+// ===== UTILITÁRIOS DE COMUNICAÇÃO E MÍDIA =====
+function cleanJsonText(raw) {
+  let txt = String(raw || "").trim();
+  if (txt.startsWith("```")) {
+    txt = txt.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
   }
-
-  const json = await res.json();
-  const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error("A IA não retornou resposta.");
-  return text;
+  return txt;
 }
 
+async function callGeminiWorker(contents, systemInstruction = null, isJson = false) {
+  const modelsToTry = ["gemini-2.5-flash", "gemini-flash-latest"];
+  let lastError = null;
+
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const modelName = modelsToTry[i];
+    const payload = { model: modelName, contents };
+    if (systemInstruction) {
+      payload.systemInstruction = { parts: [{ text: systemInstruction }] };
+    }
+    if (isJson) {
+      payload.generationConfig = { responseMimeType: "application/json" };
+    }
+
+    const res = await fetch(GEMINI_WORKER_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+
+    if (res.ok) {
+      const json = await res.json();
+      const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) throw new Error("A IA não retornou resposta.");
+      return isJson ? cleanJsonText(text) : text;
+    }
+
+    const errText = await res.text();
+    lastError = new Error(`Erro (${res.status}): ${errText}`);
+    if (res.status !== 404) break;
+  }
+
+  throw lastError || new Error("Falha ao comunicar com a IA.");
+}
+
+// Comprime imagens grandes do celular mantendo o texto nítido para leitura OCR do Gemini
+function fileToMediaObject(file) {
+  return new Promise((resolve, reject) => {
+    const isImage = file.type && file.type.startsWith("image/");
+    if (!isImage) {
+      const reader = new FileReader();
+      reader.onload = ev => {
+        const b64 = String(ev.target.result || "").split(",")[1];
+        resolve({
+          mimeType: file.type || "application/pdf",
+          data: b64,
+          label: file.name,
+          kind: "file"
+        });
+      };
+      reader.onerror = () => reject(new Error("Erro ao ler arquivo " + file.name));
+      reader.readAsDataURL(file);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = ev => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 1600;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.84);
+          resolve({
+            mimeType: "image/jpeg",
+            data: dataUrl.split(",")[1],
+            label: file.name,
+            kind: "image"
+          });
+        } catch (e) {
+          resolve({
+            mimeType: file.type,
+            data: String(ev.target.result || "").split(",")[1],
+            label: file.name,
+            kind: "image"
+          });
+        }
+      };
+      img.onerror = () => {
+        resolve({
+          mimeType: file.type,
+          data: String(ev.target.result || "").split(",")[1],
+          label: file.name,
+          kind: "image"
+        });
+      };
+      img.src = ev.target.result;
+    };
+    reader.onerror = () => reject(new Error("Erro ao ler imagem " + file.name));
+    reader.readAsDataURL(file);
+  });
+}
+
+// ===== NAVEGAÇÃO DO MODAL IA =====
 function openAiModal(tab = 'lancamento') {
   switchAiTab(tab);
   if ($('aiChatMonthRef')) $('aiChatMonthRef').innerText = `${state.currentMonth}/${state.currentYear}`;
@@ -42,39 +134,61 @@ function openAiModal(tab = 'lancamento') {
 }
 
 function switchAiTab(tab) {
-  ['lancamento', 'consultor', 'auditoria'].forEach(t => {
-    const cap = t.charAt(0).toUpperCase() + t.slice(1);
-    if ($('tabAi' + cap)) $('tabAi' + cap).classList.toggle('active', t === tab);
-    if ($('aiBody' + cap)) $('aiBody' + cap).style.display = (t === tab) ? 'flex' : 'none';
-  });
   if (tab === 'faxina') {
     switchAiTab('auditoria');
     runAiRecategorize();
+    return;
   }
+  const map = {
+    lancamento: { tab: 'tabAiLancamento', body: 'aiBodyLancamento' },
+    rh: { tab: 'tabAiRh', body: 'aiBodyRh' },
+    consultor: { tab: 'tabAiConsultor', body: 'aiBodyConsultor' },
+    auditoria: { tab: 'tabAiAuditoria', body: 'aiBodyAuditoria' }
+  };
+  Object.keys(map).forEach(k => {
+    const tEl = $(map[k].tab);
+    const bEl = $(map[k].body);
+    if (tEl) tEl.classList.toggle('active', k === tab);
+    if (bEl) bEl.style.display = (k === tab) ? 'flex' : 'none';
+  });
 }
 
-// ===== 1. ANEXAR ARQUIVO (FOTO / PDF) E ÁUDIO =====
-function handleAiFileSelect(e) {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = ev => {
-    const base64 = ev.target.result.split(',')[1];
-    aiAttachedMedia = {
-      mimeType: file.type || 'application/octet-stream',
-      data: base64,
-      label: file.name
-    };
-    $('aiAttachmentBadge').innerHTML = `📎 ${esc(file.name)} <a href="#" onclick="clearAiAttachment(event)" style="color:var(--accent-red); margin-left:4px;">✕</a>`;
-  };
-  reader.readAsDataURL(file);
+// ===== ABA 1: ANEXOS MÚLTIPLOS + ÁUDIO + EXTRAÇÃO DE LANÇAMENTOS =====
+async function handleAiFileSelect(e) {
+  const files = Array.from(e.target.files || []);
+  if (files.length === 0) return;
+  for (const f of files) {
+    try {
+      const media = await fileToMediaObject(f);
+      aiAttachedFiles.push(media);
+    } catch (err) {
+      showCustomAlert("Arquivo", err.message, "⚠️");
+    }
+  }
+  renderAiAttachmentList();
   e.target.value = '';
 }
 
-function clearAiAttachment(e) {
-  if (e) e.preventDefault();
-  aiAttachedMedia = null;
-  $('aiAttachmentBadge').innerText = '';
+function renderAiAttachmentList() {
+  const wrap = $('aiAttachmentList');
+  const clearBtn = $('btnAiClearFiles');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  aiAttachedFiles.forEach((f, idx) => {
+    const icon = f.kind === 'audio' ? '🎙️' : (f.mimeType === 'application/pdf' ? '📄' : '🖼️');
+    wrap.innerHTML += `<span class="ai-file-chip">${icon} ${esc(f.label)} <button type="button" onclick="removeAiAttachment(${idx})">✕</button></span>`;
+  });
+  if (clearBtn) clearBtn.style.display = aiAttachedFiles.length > 0 ? 'inline-flex' : 'none';
+}
+
+function removeAiAttachment(idx) {
+  aiAttachedFiles.splice(idx, 1);
+  renderAiAttachmentList();
+}
+
+function clearAiAttachments() {
+  aiAttachedFiles = [];
+  renderAiAttachmentList();
 }
 
 async function toggleAiVoiceRecord() {
@@ -95,12 +209,13 @@ async function toggleAiVoiceRecord() {
       const blob = new Blob(aiAudioChunks, { type: aiMediaRecorder.mimeType || 'audio/webm' });
       const reader = new FileReader();
       reader.onload = ev => {
-        aiAttachedMedia = {
+        aiAttachedFiles.push({
           mimeType: blob.type,
-          data: ev.target.result.split(',')[1],
-          label: 'Áudio gravado'
-        };
-        $('aiAttachmentBadge').innerHTML = `🎙️ Áudio pronto <a href="#" onclick="clearAiAttachment(event)" style="color:var(--accent-red); margin-left:4px;">✕</a>`;
+          data: String(ev.target.result || "").split(',')[1],
+          label: 'Áudio gravado',
+          kind: 'audio'
+        });
+        renderAiAttachmentList();
       };
       reader.readAsDataURL(blob);
     };
@@ -112,10 +227,9 @@ async function toggleAiVoiceRecord() {
   }
 }
 
-// ===== 2. EXTRAÇÃO INTELIGENTE DE LANÇAMENTOS =====
 async function runAiExtract() {
   const promptText = $('aiPromptInput').value.trim();
-  if (!promptText && !aiAttachedMedia) {
+  if (!promptText && aiAttachedFiles.length === 0) {
     showCustomAlert("Atenção", "Digite uma descrição, grave um áudio ou anexe uma foto/PDF primeiro.", "⚠️");
     return;
   }
@@ -136,7 +250,7 @@ Categorias disponíveis: [${cats}].
 Cartões cadastrados: [${cards}].
 Formas de pagamento à vista: [${pays}].
 
-Analise o texto, imagem, PDF ou áudio enviado pelo usuário e extraia TODAS as transações financeiras (despesas ou receitas).
+Analise o texto, imagens, PDFs ou áudios enviados pelo usuário e extraia TODAS as transações financeiras (despesas ou receitas).
 Retorne EXCLUSIVAMENTE um JSON válido com a estrutura:
 {
   "items": [
@@ -163,14 +277,14 @@ Regras:
 
     const parts = [];
     if (promptText) parts.push({ text: promptText });
-    if (aiAttachedMedia) {
+    aiAttachedFiles.forEach(media => {
       parts.push({
         inlineData: {
-          mimeType: aiAttachedMedia.mimeType,
-          data: aiAttachedMedia.data
+          mimeType: media.mimeType,
+          data: media.data
         }
       });
-    }
+    });
 
     const rawResponse = await callGeminiWorker([{ role: "user", parts }], sysPrompt, true);
     const parsed = JSON.parse(rawResponse);
@@ -251,7 +365,7 @@ function confirmAiItems() {
   aiExtractedItems = [];
   $('aiExtractPreview').style.display = 'none';
   $('aiPromptInput').value = '';
-  clearAiAttachment();
+  clearAiAttachments();
   closeModal('aiModal');
   renderYears();
   renderTabs();
@@ -261,7 +375,403 @@ function confirmAiItems() {
   showToast(`✨ ${count} lançamento(s) salvo(s) pela IA!`);
 }
 
-// ===== 3. CONSULTOR E SIMULADOR FINANCEIRO =====
+// ===== ABA 2: RH, FÉRIAS & HOLERITE (MÚLTIPLOS ARQUIVOS + ALTERAÇÃO MULTI-MÊS) =====
+async function handleAiRhFilesSelect(e) {
+  const files = Array.from(e.target.files || []);
+  if (files.length === 0) return;
+  for (const f of files) {
+    try {
+      const media = await fileToMediaObject(f);
+      aiRhFiles.push(media);
+    } catch (err) {
+      showCustomAlert("Arquivo RH", err.message, "⚠️");
+    }
+  }
+  renderAiRhFilesList();
+  e.target.value = '';
+}
+
+function renderAiRhFilesList() {
+  const wrap = $('aiRhFilesList');
+  const clearBtn = $('btnAiRhClear');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  aiRhFiles.forEach((f, idx) => {
+    const icon = f.mimeType === 'application/pdf' ? '📄' : '🖼️';
+    wrap.innerHTML += `<span class="ai-file-chip">${icon} ${esc(f.label)} <button type="button" onclick="removeAiRhFile(${idx})">✕</button></span>`;
+  });
+  if (clearBtn) clearBtn.style.display = aiRhFiles.length > 0 ? 'inline-flex' : 'none';
+}
+
+function removeAiRhFile(idx) {
+  aiRhFiles.splice(idx, 1);
+  renderAiRhFilesList();
+}
+
+function clearAiRhFiles() {
+  aiRhFiles = [];
+  renderAiRhFilesList();
+}
+
+function buildRhWindowContext() {
+  const baseYear = parseInt(state.currentYear, 10) || new Date().getFullYear();
+  let baseMonthIdx = MONTHS.indexOf(state.currentMonth);
+  if (baseMonthIdx === -1) baseMonthIdx = new Date().getMonth();
+
+  // Envia 1 mês anterior + mês atual + 3 meses seguintes (cobrindo virada de ano!)
+  const windowMonths = [];
+  for (let offset = -1; offset <= 3; offset++) {
+    const total = baseMonthIdx + offset;
+    const y = baseYear + Math.floor(total / 12);
+    const mIdx = ((total % 12) + 12) % 12;
+    const yStr = String(y);
+    const mName = MONTHS[mIdx];
+    const existing = state.years[yStr] && state.years[yStr][mName] ? state.years[yStr][mName] : { incomes: [], expenses: [] };
+    windowMonths.push({
+      ano: yStr,
+      mes: mName,
+      datasCiclos: getCycleDates(y, mIdx),
+      receitasExistentes: (existing.incomes || []).map((inc, idx) => ({
+        indice: idx,
+        nome: inc.name,
+        valor: Number(inc.value) || 0,
+        data: inc.date || ""
+      })),
+      despesasExistentes: (existing.expenses || []).map(exp => ({
+        id: exp.id,
+        descricao: exp.descricao,
+        categoria: exp.categoria,
+        formaPgto: exp.formaPgto,
+        valor: Number(exp.valor) || 0,
+        vencimento: exp.vencimento || "",
+        status: exp.status || ""
+      }))
+    });
+  }
+
+  return {
+    hoje: new Date().toISOString().split('T')[0],
+    perfil: getUserName(activeUser),
+    mesVisualizado: `${MONTHS[baseMonthIdx]}/${baseYear}`,
+    mesesDisponiveis: MONTHS,
+    janelaMeses: windowMonths
+  };
+}
+
+async function runAiRhAnalysis() {
+  const noteText = $('aiRhNoteInput').value.trim();
+  if (aiRhFiles.length === 0 && !noteText) {
+    showCustomAlert("Faltam arquivos", "Anexe pelo menos um papel de RH (foto ou PDF de Aviso/Recibo de Férias ou Holerite) ou escreva os detalhes no campo de texto.", "📄");
+    return;
+  }
+
+  const btn = $('btnAiRhAnalyze');
+  btn.disabled = true;
+  btn.innerText = "⏳ Lendo documentos de RH e calculando impacto nos meses...";
+  $('aiRhResultWrap').style.display = 'none';
+
+  try {
+    const rhContext = buildRhWindowContext();
+
+    const sysPrompt = `Você é um especialista em RH trabalhista brasileiro (CLT) e planejador financeiro pessoal que explica tudo em linguagem SUPER SIMPLES para quem não entende de RH.
+
+O usuário anexou documentos de RH (como Aviso de Férias, Recibo de Férias, Holerite/Contracheque, recibo de 13º, etc.) e/ou escreveu observações.
+Abaixo estão os meses já cadastrados no sistema financeiro dele (com o "indice" exato de cada receita e "id" de cada despesa):
+${JSON.stringify(rhContext)}
+
+SUA MISSÃO:
+1. Leia TODOS os arquivos anexados com máxima atenção (datas de início/fim de férias, dias de descanso, abono pecuniário/venda de dias, valor bruto, 1/3 constitucional, adiantamento de 13º se houver, descontos de INSS/IRRF, valor LÍQUIDO a receber e data de pagamento).
+2. Entenda a mecânica CLT brasileira do que acontece no mês das férias e nos meses seguintes:
+   - O valor líquido das férias entra ANTES de sair de férias (até 2 dias antes do início).
+   - No mês de pagamento do salário referente ao período em que o funcionário ficou de férias (lembrando: no Brasil, o salário que cai no 5º dia útil de um mês geralmente paga os dias trabalhados do mês ANTERIOR), o salário vem PROPORCIONAL apenas aos dias trabalhados (ou R$ 0 se tirou 30 dias no mês anterior), pois os dias de férias já foram pagos adiantados no recibo!
+   - Se o período de férias cruzar a virada do mês (ex: 20/12 a 03/01), explique e calcule o impacto nos DOIS pagamentos de salário afetados (ex: salário de Janeiro referente a Dezembro, e salário de Fevereiro referente a Janeiro).
+   - Verifique também impacto em Adiantamento (vale do dia 20) e benefícios como Flash/VR se existirem nas receitas do usuário.
+   - Compare o que está nos documentos com o que já está cadastrado em "receitasExistentes" nos meses da janela!
+     * Se já existe uma receita de "Salário", "Adiantamento", "Férias" ou "Flash" naquele mês que precisa mudar de valor ou nome, use "update_income" passando o "alvoIndice" exato!
+     * Se uma receita cadastrada NÃO vai cair (ex: adiantamento zerado por 30 dias de férias), use "delete_income" com o "alvoIndice" exato (ou update_income para o valor proporcional se for parcial).
+     * Se uma entrada nova precisa ser criada (ex: "Férias (Líquido)" na data de pagamento, ou salário proporcional num mês futuro que ainda está vazio), use "add_income".
+     * Só crie/altere despesas se houver algum desconto avulso fora do holerite que precise entrar como saída.
+
+RETORNE EXCLUSIVAMENTE UM JSON VÁLIDO no formato exato abaixo:
+{
+  "resumoExplicacao": "Texto claro, organizado por mês, explicando em português simples: quanto entra de férias, quando cai, por que o salário/adiantamento da volta vem diferente e exatamente quanto deve cair em cada pagamento.",
+  "observacoesImportantes": [
+    "Lista de premissas, estimativas ou itens para o usuário confirmar com o RH (ex: 'O valor do salário na volta é uma estimativa proporcional baseada no salário base; pode variar levemente por causa da faixa de INSS/IRRF')."
+  ],
+  "acoes": [
+    {
+      "acao": "add_income" | "update_income" | "delete_income" | "add_expense" | "update_expense" | "delete_expense",
+      "ano": "2026",
+      "mes": "Dezembro",
+      "motivo": "Explicação em 1 frase do porquê dessa alteração",
+      "alvoIndice": 0,
+      "alvoId": "",
+      "alvoNomeAtual": "Salário",
+      "valorAnterior": 1413.00,
+      "novoNome": "Salário (Proporcional - 15 dias trab.)",
+      "novoValor": 706.50,
+      "novaData": "2027-01-07",
+      "categoria": "OUTROS",
+      "formaPgto": "DINHEIRO",
+      "status": "À PAGAR"
+    }
+  ]
+}
+
+REGRAS OBRIGATÓRIAS DO JSON:
+- "mes" DEVE ser exatamente um destes nomes: ${JSON.stringify(MONTHS)}.
+- "ano" DEVE ser string com 4 dígitos (ex: "2026" ou "2027").
+- "novaData" DEVE estar no formato "YYYY-MM-DD" (use as datas de "datasCiclos" do mês quando precisar estimar o dia de pagamento de Salário/Adiantamento/Flash).
+- "novoValor" e "valorAnterior" DEVEM ser números (float com ponto, ex: 1250.50).
+- Para "update_income" e "delete_income", informe o "alvoIndice" EXATO que veio em "receitasExistentes" daquele ano/mês. Nunca invente um alvoIndice que não existe! Se aquele mês estiver sem receitas cadastradas, use "add_income".
+- Se não houver nenhuma alteração necessária, retorne "acoes": [].`;
+
+    const parts = [];
+    parts.push({
+      text: noteText
+        ? `Observação do usuário: ${noteText}
+Analise os documentos anexados e monte o plano completo de alterações.`
+        : "Analise todos os documentos de RH anexados, explique o que vai acontecer com minhas férias e salários seguintes e monte o plano de alterações no sistema."
+    });
+    aiRhFiles.forEach(media => {
+      parts.push({
+        inlineData: {
+          mimeType: media.mimeType,
+          data: media.data
+        }
+      });
+    });
+
+    const rawResponse = await callGeminiWorker([{ role: "user", parts }], sysPrompt, true);
+    const parsed = JSON.parse(rawResponse);
+
+    aiRhPlan = {
+      resumoExplicacao: parsed.resumoExplicacao || "Análise concluída.",
+      observacoesImportantes: Array.isArray(parsed.observacoesImportantes) ? parsed.observacoesImportantes : [],
+      acoes: Array.isArray(parsed.acoes) ? parsed.acoes.map(a => ({ ...a, _checked: true })) : []
+    };
+
+    renderAiRhResult();
+  } catch (err) {
+    showCustomAlert("Erro na análise de RH", err.message, "❌");
+  } finally {
+    btn.disabled = false;
+    btn.innerText = "🏖️ Analisar Papéis de RH e Montar Plano";
+  }
+}
+
+function renderAiRhResult() {
+  if (!aiRhPlan) return;
+  $('aiRhResultWrap').style.display = 'flex';
+  $('aiRhExplainText').innerText = aiRhPlan.resumoExplicacao;
+
+  const notesBox = $('aiRhNotesBox');
+  const notesList = $('aiRhNotesList');
+  if (aiRhPlan.observacoesImportantes.length > 0) {
+    notesBox.style.display = 'block';
+    notesList.innerHTML = aiRhPlan.observacoesImportantes.map(n => `<li>${esc(n)}</li>`).join('');
+  } else {
+    notesBox.style.display = 'none';
+  }
+
+  const listWrap = $('aiRhActionsList');
+  const applyBtn = $('btnAiRhApply');
+  listWrap.innerHTML = '';
+
+  if (aiRhPlan.acoes.length === 0) {
+    listWrap.innerHTML = `<div class="ai-msg-bot" style="max-width:100%;">Nenhuma alteração automática sugerida para os meses analisados.</div>`;
+    applyBtn.style.display = 'none';
+    return;
+  }
+
+  applyBtn.style.display = 'inline-flex';
+  aiRhPlan.acoes.forEach((a, idx) => {
+    const isDelete = a.acao === 'delete_income' || a.acao === 'delete_expense';
+    const isUpdate = a.acao === 'update_income' || a.acao === 'update_expense';
+    const isExpense = a.acao.endsWith('_expense');
+    const entityLabel = isExpense ? 'DESPESA' : 'RECEITA';
+
+    let badgeClass = 'ai-rh-badge-add';
+    let badgeText = `+ ADICIONAR ${entityLabel}`;
+    if (isUpdate) {
+      badgeClass = 'ai-rh-badge-update';
+      badgeText = `✏️ ALTERAR ${entityLabel}`;
+    } else if (isDelete) {
+      badgeClass = 'ai-rh-badge-delete';
+      badgeText = `🗑️ REMOVER ${entityLabel}`;
+    }
+
+    let dateFmt = a.novaData || '-';
+    if (a.novaData && a.novaData.includes('-')) {
+      const p = a.novaData.split('-');
+      dateFmt = `${p[2]}/${p[1]}/${p[0]}`;
+    }
+
+    const oldValHtml = (isUpdate && typeof a.valorAnterior === 'number')
+      ? `<span style="text-decoration: line-through; color: var(--text-muted); font-size: 0.78rem; margin-right: 6px;">${fmt(a.valorAnterior)}</span>➡️ `
+      : '';
+
+    const valEditorHtml = isDelete
+      ? `<strong style="color: var(--accent-red);">${fmt(a.valorAnterior || a.novoValor || 0)}</strong>`
+      : `${oldValHtml}<input type="number" step="0.01" class="ai-rh-val-input" value="${Number(a.novoValor || 0).toFixed(2)}" onchange="updateAiRhActionValue(${idx}, this.value)">`;
+
+    const titleText = isDelete
+      ? (a.alvoNomeAtual || a.novoNome || 'Item')
+      : (a.novoNome || a.alvoNomeAtual || 'Item');
+
+    listWrap.innerHTML += `
+      <div class="ai-rh-action-card ${a._checked ? '' : 'unchecked'}" id="rhActionCard_${idx}">
+        <input type="checkbox" ${a._checked ? 'checked' : ''} style="margin-top: 3px; width: 16px; height: 16px; cursor: pointer;" onchange="toggleAiRhAction(${idx}, this.checked)">
+        <div style="flex: 1; min-width: 0;">
+          <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 3px;">
+            <span class="ai-rh-badge ${badgeClass}">${badgeText}</span>
+            <span style="font-size: 0.74rem; font-weight: 700; color: var(--accent-blue);">📅 ${esc(a.mes)}/${esc(a.ano)}</span>
+            ${!isDelete ? `<span style="font-size: 0.72rem; color: var(--text-muted);">(${dateFmt})</span>` : ''}
+          </div>
+          <div style="font-weight: 700; font-size: 0.86rem; margin-bottom: 2px;">${esc(titleText)}</div>
+          <div style="font-size: 0.76rem; color: var(--text-muted); line-height: 1.35;">${esc(a.motivo || '')}</div>
+        </div>
+        <div style="display: flex; align-items: center; flex-shrink: 0;">
+          ${valEditorHtml}
+        </div>
+      </div>`;
+  });
+}
+
+function toggleAiRhAction(idx, checked) {
+  if (!aiRhPlan || !aiRhPlan.acoes[idx]) return;
+  aiRhPlan.acoes[idx]._checked = checked;
+  const card = $('rhActionCard_' + idx);
+  if (card) card.classList.toggle('unchecked', !checked);
+}
+
+function updateAiRhActionValue(idx, valStr) {
+  if (!aiRhPlan || !aiRhPlan.acoes[idx]) return;
+  const num = parseFloat(String(valStr).replace(',', '.'));
+  if (!isNaN(num) && num >= 0) {
+    aiRhPlan.acoes[idx].novoValor = num;
+  }
+}
+
+function applyAiRhPlan() {
+  if (!aiRhPlan || !Array.isArray(aiRhPlan.acoes)) return;
+  const selected = aiRhPlan.acoes.filter(a => a._checked);
+  if (selected.length === 0) {
+    showCustomAlert("Nada marcado", "Marque pelo menos uma alteração para aplicar.", "⚠️");
+    return;
+  }
+
+  // Backup local extra de segurança antes de alterar múltiplos meses
+  try {
+    localStorage.setItem('financas_backup_seguranca_' + activeUser, JSON.stringify(state));
+  } catch (e) {}
+
+  // Resolver referências exatas ANTES de qualquer exclusão/inserção para evitar deslocamento de índices
+  const resolved = selected.map(a => {
+    const ano = String(a.ano || state.currentYear);
+    const mes = MONTHS.includes(a.mes) ? a.mes : state.currentMonth;
+    if (!state.years[ano]) state.years[ano] = createEmptyYear();
+    const mData = getMonthData(ano, mes);
+
+    let incRef = null;
+    if ((a.acao === 'update_income' || a.acao === 'delete_income') && typeof a.alvoIndice === 'number') {
+      incRef = mData.incomes[a.alvoIndice] || null;
+      // Fallback por nome se índice não bater
+      if (!incRef && a.alvoNomeAtual) {
+        incRef = mData.incomes.find(i => (i.name || '').toLowerCase() === a.alvoNomeAtual.toLowerCase()) || null;
+      }
+    }
+
+    let expRef = null;
+    if ((a.acao === 'update_expense' || a.acao === 'delete_expense') && a.alvoId) {
+      const found = findExpenseGlobal(a.alvoId);
+      expRef = found ? found : null;
+    }
+
+    return { a, ano, mes, mData, incRef, expRef };
+  });
+
+  let appliedCount = 0;
+
+  resolved.forEach(({ a, ano, mes, mData, incRef, expRef }) => {
+    const val = Math.round((Number(a.novoValor) || 0) * 100) / 100;
+    const mIdx = MONTHS.indexOf(mes);
+    const defaultDate = `${ano}-${String(mIdx + 1).padStart(2, '0')}-05`;
+    const dtISO = (a.novaData && /^\d{4}-\d{2}-\d{2}$/.test(a.novaData)) ? a.novaData : defaultDate;
+
+    if (a.acao === 'update_income') {
+      if (incRef) {
+        if (a.novoNome) incRef.name = a.novoNome;
+        incRef.value = val;
+        if (a.novaData && /^\d{4}-\d{2}-\d{2}$/.test(a.novaData)) incRef.date = a.novaData;
+        appliedCount++;
+      } else {
+        // Se o item alvo não existia mais, cria como nova receita
+        mData.incomes.push({ name: a.novoNome || a.alvoNomeAtual || 'Receita RH', value: val, date: dtISO });
+        appliedCount++;
+      }
+    } else if (a.acao === 'delete_income') {
+      if (incRef) {
+        const idxNow = mData.incomes.indexOf(incRef);
+        if (idxNow !== -1) {
+          mData.incomes.splice(idxNow, 1);
+          appliedCount++;
+        }
+      }
+    } else if (a.acao === 'add_income') {
+      mData.incomes.push({
+        name: a.novoNome || 'Férias / RH',
+        value: val,
+        date: dtISO
+      });
+      appliedCount++;
+    } else if (a.acao === 'add_expense') {
+      addExpenseProgrammatic({
+        descricao: a.novoNome || 'Desconto RH',
+        valor: val,
+        categoria: a.categoria || 'OUTROS',
+        formaPgto: a.formaPgto || 'DINHEIRO',
+        vencimento: dtISO,
+        dataCompra: dtISO,
+        status: a.status || 'À PAGAR',
+        obs: a.motivo || 'Adicionado via IA RH'
+      });
+      appliedCount++;
+    } else if (a.acao === 'update_expense' && expRef) {
+      if (a.novoNome) expRef.exp.descricao = a.novoNome;
+      expRef.exp.valor = val;
+      if (a.novaData && /^\d{4}-\d{2}-\d{2}$/.test(a.novaData)) {
+        const p = a.novaData.split('-');
+        expRef.exp.vencimento = `${p[2]}/${p[1]}/${p[0]}`;
+      }
+      appliedCount++;
+    } else if (a.acao === 'delete_expense' && expRef) {
+      const idxNow = expRef.array.indexOf(expRef.exp);
+      if (idxNow !== -1) {
+        expRef.array.splice(idxNow, 1);
+        appliedCount++;
+      }
+    }
+  });
+
+  if (appliedCount > 0) {
+    aiRhPlan = null;
+    $('aiRhResultWrap').style.display = 'none';
+    $('aiRhNoteInput').value = '';
+    clearAiRhFiles();
+    closeModal('aiModal');
+    renderYears();
+    renderTabs();
+    fillSelects();
+    render();
+    syncToCloud(true);
+    showToast(`🏖️ ${appliedCount} alteração(ões) de RH aplicadas com sucesso!`);
+  } else {
+    showCustomAlert("Aviso", "Nenhuma alteração pôde ser aplicada.", "⚠️");
+  }
+}
+
+// ===== ABA 3: CONSULTOR E SIMULADOR FINANCEIRO =====
 function buildFinancialContext() {
   const y = state.currentYear;
   const m = state.currentMonth === 'ANNUAL' || state.currentMonth === 'INVEST' ? MONTHS[new Date().getMonth()] : state.currentMonth;
@@ -347,7 +857,7 @@ ${contextJson}`;
   }
 }
 
-// ===== 4. AUDITORIA E FAXINA DE CATEGORIAS =====
+// ===== ABA 4: AUDITORIA E FAXINA DE CATEGORIAS =====
 async function runAiAudit() {
   const resBox = $('aiAuditResult');
   const btn = $('btnAiAudit');

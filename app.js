@@ -682,8 +682,7 @@ function launchFerias() {
   openIncomeModal();
   $('incName').value = 'Férias (Período + 1/3)';
   $('incVal').value = total.toFixed(2);
-  showCustomAlert('Férias', `Total: ${fmt(total)}
-Confirme no modal!`, '🏖️');
+  showCustomAlert('Férias', `Total: ${fmt(total)}\nConfirme no modal!`, '🏖️');
 }
 
 function launch13() {

@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Controle Financeiro</title>
   <meta name="theme-color" content="#0f172a">
-  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💰</text></svg>">
+  <link rel="stylesheet" href="style.css?v=3">
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 </head>
@@ -58,6 +59,7 @@
       </div>
       <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
         <button class="btn btn-ai btn-sm" onclick="openAiModal('lancamento')">✨ IA Lançar</button>
+        <button class="btn btn-ai btn-sm" onclick="openAiModal('rh')">🏖️ IA RH / Férias</button>
         <button class="btn btn-ai btn-sm" onclick="openAiModal('consultor')">🤖 IA Consultor</button>
         <button class="btn btn-secondary btn-sm" onclick="toggleTheme()">🌓 Tema</button>
         <button class="btn btn-secondary btn-sm" onclick="openCatModal()">🏷️ Categorias</button>
@@ -307,32 +309,35 @@
 
   <!-- MODAL CENTRAL DO GEMINI IA -->
   <div class="modal-overlay" id="aiModal">
-    <div class="modal-box" style="max-width: 680px;">
-      <div class="modal-header" style="background: linear-gradient(90deg, rgba(56,189,248,0.12), rgba(168,85,247,0.12));">
+    <div class="modal-box" style="max-width: 760px;">
+      <div class="modal-header" style="background: linear-gradient(90deg, rgba(56,189,248,0.14), rgba(168,85,247,0.14));">
         <h3 style="display: flex; align-items: center; gap: 0.5rem;">✨ Assistente Financeiro Gemini</h3>
         <button class="btn btn-secondary btn-icon" onclick="closeModal('aiModal')">✕</button>
       </div>
       
       <div class="ai-tabs">
-        <button class="ai-tab active" id="tabAiLancamento" onclick="switchAiTab('lancamento')">📸 Lançar (Texto / Foto / PDF / Áudio)</button>
-        <button class="ai-tab" id="tabAiConsultor" onclick="switchAiTab('consultor')">💬 Consultor & Simulador</button>
-        <button class="ai-tab" id="tabAiAuditoria" onclick="switchAiTab('auditoria')">🔍 Auditoria & Faxina</button>
+        <button class="ai-tab active" id="tabAiLancamento" onclick="switchAiTab('lancamento')">📸 Lançar</button>
+        <button class="ai-tab" id="tabAiRh" onclick="switchAiTab('rh')">🏖️ RH &amp; Férias</button>
+        <button class="ai-tab" id="tabAiConsultor" onclick="switchAiTab('consultor')">💬 Consultor</button>
+        <button class="ai-tab" id="tabAiAuditoria" onclick="switchAiTab('auditoria')">🔍 Auditoria</button>
       </div>
 
+      <!-- ABA 1: LANÇAMENTO MULTIMODAL -->
       <div class="modal-body" id="aiBodyLancamento">
         <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.4;">
-          Descreva uma compra/receita, grave um áudio, cole o extrato do banco ou anexe uma <strong>foto/PDF de fatura ou comprovante PIX</strong>. O Gemini extrai tudo, escolhe a categoria e aplica o vencimento do seu cartão.
+          Descreva uma compra/receita, grave um áudio, cole o extrato do banco ou anexe <strong>uma ou várias fotos/PDFs de faturas e comprovantes</strong>. O Gemini extrai tudo, escolhe a categoria e calcula o vencimento do cartão.
         </p>
         <textarea id="aiPromptInput" rows="3" placeholder="Ex: Gastei 185,50 no mercado hoje no Nubank em 2x, ou cole aqui as linhas copiadas da fatura..."></textarea>
         
         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
           <label class="btn btn-secondary btn-sm" style="cursor: pointer;">
-            📎 Anexar Foto ou PDF
-            <input type="file" id="aiFileInput" accept="image/*,application/pdf" style="display: none;" onchange="handleAiFileSelect(event)">
+            📎 Anexar Fotos ou PDFs
+            <input type="file" id="aiFileInput" accept="image/*,application/pdf" multiple style="display: none;" onchange="handleAiFileSelect(event)">
           </label>
           <button type="button" class="btn btn-secondary btn-sm" id="btnAiMic" onclick="toggleAiVoiceRecord()">🎙️ Falar Áudio</button>
-          <span id="aiAttachmentBadge" style="font-size: 0.78rem; color: var(--accent-blue); font-weight: 600;"></span>
+          <button type="button" class="btn btn-danger btn-sm" id="btnAiClearFiles" style="display:none;" onclick="clearAiAttachments()">🗑️ Limpar anexos</button>
         </div>
+        <div id="aiAttachmentList" style="display: flex; flex-wrap: wrap; gap: 0.4rem;"></div>
 
         <button type="button" class="btn btn-ai" id="btnAiExtrair" style="justify-content: center; padding: 0.65rem;" onclick="runAiExtract()">✨ Processar com Gemini</button>
 
@@ -345,6 +350,53 @@
         </div>
       </div>
 
+      <!-- ABA 2: RH, FÉRIAS, HOLERITE E ALTERAÇÕES AUTOMÁTICAS -->
+      <div class="modal-body" id="aiBodyRh" style="display: none;">
+        <div class="ai-rh-banner">
+          <div style="font-weight: 700; font-size: 0.88rem; color: var(--accent-blue); margin-bottom: 4px;">🏖️ Tradutor de RH + Ajuste Automático de Meses</div>
+          <p style="font-size: 0.8rem; color: var(--text-muted); line-height: 1.45; margin: 0;">
+            Envie quantos arquivos quiser (<strong>Aviso de Férias, Recibo de Férias, último Holerite/Contracheque, 13º</strong> — fotos ou PDFs). A IA lê os seus meses já planejados no sistema, explica em português simples o que vai mudar quando você voltar das férias e prepara as alterações (adicionar férias, ajustar salário/adiantamento/Flash dos próximos meses) para você revisar e aplicar com 1 clique.
+          </p>
+        </div>
+
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
+          <label class="btn btn-primary btn-sm" style="cursor: pointer;">
+            📄 Selecionar Arquivos do RH (Fotos / PDFs)
+            <input type="file" id="aiRhFilesInput" accept="image/*,application/pdf" multiple style="display: none;" onchange="handleAiRhFilesSelect(event)">
+          </label>
+          <button type="button" class="btn btn-danger btn-sm" id="btnAiRhClear" style="display: none;" onclick="clearAiRhFiles()">🗑️ Limpar arquivos</button>
+        </div>
+        <div id="aiRhFilesList" style="display: flex; flex-wrap: wrap; gap: 0.4rem;"></div>
+
+        <textarea id="aiRhNoteInput" rows="2" placeholder="Opcional: adicione algum detalhe que não esteja no papel (ex: 'meu adiantamento normal é dia 20', 'meu Flash é descontado nos dias de férias', 'vendi 10 dias')..."></textarea>
+
+        <button type="button" class="btn btn-ai" id="btnAiRhAnalyze" style="justify-content: center; padding: 0.7rem;" onclick="runAiRhAnalysis()">🏖️ Analisar Papéis de RH e Montar Plano</button>
+
+        <div id="aiRhResultWrap" style="display: none; flex-direction: column; gap: 0.85rem; margin-top: 0.5rem; padding-top: 0.85rem; border-top: 1px dashed var(--border-color);">
+          <div class="ai-rh-explain-box">
+            <div style="font-weight: 700; font-size: 0.86rem; color: var(--accent-green); margin-bottom: 0.4rem;">💡 O que vai acontecer com seu dinheiro (explicação simples):</div>
+            <div id="aiRhExplainText" style="font-size: 0.84rem; line-height: 1.55; white-space: pre-wrap;"></div>
+          </div>
+
+          <div id="aiRhNotesBox" style="display: none;" class="ai-rh-warn-box">
+            <div style="font-weight: 700; font-size: 0.8rem; color: var(--accent-yellow); margin-bottom: 0.25rem;">⚠️ Pontos de atenção / Premissas usadas:</div>
+            <ul id="aiRhNotesList" style="margin-left: 1.15rem; font-size: 0.78rem; line-height: 1.45; color: var(--text-main);"></ul>
+          </div>
+
+          <div>
+            <div class="flex-between" style="margin-bottom: 0.5rem; flex-wrap: wrap; gap: 0.5rem;">
+              <strong style="font-size: 0.86rem; color: var(--accent-blue);">🛠️ Alterações propostas no sistema (marque o que quiser aplicar):</strong>
+              <button type="button" class="btn btn-success btn-sm" id="btnAiRhApply" onclick="applyAiRhPlan()">✅ Aplicar Alterações Marcadas</button>
+            </div>
+            <div id="aiRhActionsList" style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 290px; overflow-y: auto;"></div>
+            <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 0.4rem;">
+              💡 Você pode editar qualquer valor acima antes de aplicar. Antes de salvar, o sistema guarda um <strong>Backup Automático</strong> na nuvem caso queira desfazer.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ABA 3: CONSULTOR E SIMULADOR -->
       <div class="modal-body" id="aiBodyConsultor" style="display: none;">
         <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
           <button type="button" class="btn btn-secondary btn-sm" onclick="askAiQuick('Faça um Raio-X completo do meu mês atual e aponte onde posso economizar.')">📊 Raio-X do Mês</button>
@@ -360,6 +412,7 @@
         </div>
       </div>
 
+      <!-- ABA 4: AUDITORIA E FAXINA -->
       <div class="modal-body" id="aiBodyAuditoria" style="display: none;">
         <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.4;">
           A IA analisa o mês atual comparando com o mês anterior para encontrar contas esquecidas, possíveis duplicatas e despesas que podem ser recategorizadas.
@@ -636,7 +689,7 @@
 
   <div id="toast">Alterações salvas!</div>
 
-  <script src="app.js"></script>
-  <script src="gemini.js"></script>
+  <script src="app.js?v=3"></script>
+  <script src="gemini.js?v=3"></script>
 </body>
 </html>

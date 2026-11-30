@@ -161,3 +161,4 @@
     .ai-rh-badge-update { background: rgba(56,189,248,0.18); color: var(--accent-blue); border: 1px solid rgba(56,189,248,0.4); }
     .ai-rh-badge-delete { background: rgba(244,63,94,0.18); color: var(--accent-red); border: 1px solid rgba(244,63,94,0.4); }
     .ai-rh-val-input { width: 105px; padding: 0.25rem 0.45rem; font-size: 0.82rem; font-weight: 700; text-align: right; }
+    .ai-rh-date-input { padding: 0.18rem 0.35rem; font-size: 0.72rem; width: 122px; }

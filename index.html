@@ -6,7 +6,7 @@
   <title>Controle Financeiro</title>
   <meta name="theme-color" content="#0f172a">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💰</text></svg>">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 </head>
@@ -309,23 +309,30 @@
 
   <!-- MODAL CENTRAL DO GEMINI IA -->
   <div class="modal-overlay" id="aiModal">
-    <div class="modal-box" style="max-width: 760px;">
-      <div class="modal-header" style="background: linear-gradient(90deg, rgba(56,189,248,0.14), rgba(168,85,247,0.14));">
+    <div class="modal-box" style="max-width: 780px;">
+      <div class="modal-header" style="background: linear-gradient(90deg, rgba(56,189,248,0.14), rgba(168,85,247,0.14)); gap: 0.75rem; flex-wrap: wrap;">
         <h3 style="display: flex; align-items: center; gap: 0.5rem;">✨ Assistente Financeiro Gemini</h3>
-        <button class="btn btn-secondary btn-icon" onclick="closeModal('aiModal')">✕</button>
+        <div style="display: flex; align-items: center; gap: 0.5rem; margin-left: auto;">
+          <select id="aiModelMode" onchange="saveAiModelMode(this.value)" title="Escolha a potência da IA" style="font-size: 0.76rem; padding: 0.3rem 0.5rem; font-weight: 600;">
+            <option value="auto">🧠 Auto (Mais Forte p/ RH e Chat)</option>
+            <option value="pro">🚀 Máxima Potência (Pro / Hydrogen)</option>
+            <option value="fast">⚡ Rápido (Flash + Fila Anti-503)</option>
+          </select>
+          <button class="btn btn-secondary btn-icon" onclick="closeModal('aiModal')">✕</button>
+        </div>
       </div>
       
       <div class="ai-tabs">
         <button class="ai-tab active" id="tabAiLancamento" onclick="switchAiTab('lancamento')">📸 Lançar</button>
         <button class="ai-tab" id="tabAiRh" onclick="switchAiTab('rh')">🏖️ RH &amp; Férias</button>
-        <button class="ai-tab" id="tabAiConsultor" onclick="switchAiTab('consultor')">💬 Consultor</button>
+        <button class="ai-tab" id="tabAiConsultor" onclick="switchAiTab('consultor')">💬 Consultor &amp; Ações</button>
         <button class="ai-tab" id="tabAiAuditoria" onclick="switchAiTab('auditoria')">🔍 Auditoria</button>
       </div>
 
       <!-- ABA 1: LANÇAMENTO MULTIMODAL -->
       <div class="modal-body" id="aiBodyLancamento">
         <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.4;">
-          Descreva uma compra/receita, grave um áudio, cole o extrato do banco ou anexe <strong>uma ou várias fotos/PDFs de faturas e comprovantes</strong>. O Gemini extrai tudo, escolhe a categoria e calcula o vencimento do cartão.
+          Descreva uma compra/receita, grave um áudio, cole o extrato do banco ou anexe <strong>várias fotos/PDFs de faturas e comprovantes</strong>. O Gemini extrai tudo, escolhe a categoria e calcula o vencimento do cartão.
         </p>
         <textarea id="aiPromptInput" rows="3" placeholder="Ex: Gastei 185,50 no mercado hoje no Nubank em 2x, ou cole aqui as linhas copiadas da fatura..."></textarea>
         
@@ -350,12 +357,12 @@
         </div>
       </div>
 
-      <!-- ABA 2: RH, FÉRIAS, HOLERITE E ALTERAÇÕES AUTOMÁTICAS -->
+      <!-- ABA 2: RH, FÉRIAS, 13º, HOLERITE E ALTERAÇÕES AUTOMÁTICAS -->
       <div class="modal-body" id="aiBodyRh" style="display: none;">
         <div class="ai-rh-banner">
-          <div style="font-weight: 700; font-size: 0.88rem; color: var(--accent-blue); margin-bottom: 4px;">🏖️ Tradutor de RH + Ajuste Automático de Meses</div>
+          <div style="font-weight: 700; font-size: 0.88rem; color: var(--accent-blue); margin-bottom: 4px;">🏖️ Tradutor de RH + Ajuste Multi-Mês Automático</div>
           <p style="font-size: 0.8rem; color: var(--text-muted); line-height: 1.45; margin: 0;">
-            Envie quantos arquivos quiser (<strong>Aviso de Férias, Recibo de Férias, último Holerite/Contracheque, 13º</strong> — fotos ou PDFs). A IA lê os seus meses já planejados no sistema, explica em português simples o que vai mudar quando você voltar das férias e prepara as alterações (adicionar férias, ajustar salário/adiantamento/Flash dos próximos meses) para você revisar e aplicar com 1 clique.
+            Envie quantas fotos ou PDFs quiser (<strong>Aviso/Recibo de Férias, 13º, Holerites, Benefícios</strong>). A IA lê os próximos <strong>5 meses</strong> do seu sistema (incluindo virada de ano), explica em português simples o que vai mudar na ida e na volta das férias e monta o plano editável para aplicar com 1 clique.
           </p>
         </div>
 
@@ -365,10 +372,11 @@
             <input type="file" id="aiRhFilesInput" accept="image/*,application/pdf" multiple style="display: none;" onchange="handleAiRhFilesSelect(event)">
           </label>
           <button type="button" class="btn btn-danger btn-sm" id="btnAiRhClear" style="display: none;" onclick="clearAiRhFiles()">🗑️ Limpar arquivos</button>
+          <span id="aiRhFileCount" style="font-size: 0.75rem; color: var(--text-muted); font-weight: 600;"></span>
         </div>
         <div id="aiRhFilesList" style="display: flex; flex-wrap: wrap; gap: 0.4rem;"></div>
 
-        <textarea id="aiRhNoteInput" rows="2" placeholder="Opcional: adicione algum detalhe que não esteja no papel (ex: 'meu adiantamento normal é dia 20', 'meu Flash é descontado nos dias de férias', 'vendi 10 dias')..."></textarea>
+        <textarea id="aiRhNoteInput" rows="3" placeholder="Conte detalhes extras se quiser (ex: 'recebo 2ª parcela do 13º dia 18, férias dia 17 de 21/12 a 03/01, meu adiantamento normal é dia 20')..."></textarea>
 
         <button type="button" class="btn btn-ai" id="btnAiRhAnalyze" style="justify-content: center; padding: 0.7rem;" onclick="runAiRhAnalysis()">🏖️ Analisar Papéis de RH e Montar Plano</button>
 
@@ -385,29 +393,45 @@
 
           <div>
             <div class="flex-between" style="margin-bottom: 0.5rem; flex-wrap: wrap; gap: 0.5rem;">
-              <strong style="font-size: 0.86rem; color: var(--accent-blue);">🛠️ Alterações propostas no sistema (marque o que quiser aplicar):</strong>
+              <strong style="font-size: 0.86rem; color: var(--accent-blue);">🛠️ Alterações propostas no sistema (edite data/valor se quiser):</strong>
               <button type="button" class="btn btn-success btn-sm" id="btnAiRhApply" onclick="applyAiRhPlan()">✅ Aplicar Alterações Marcadas</button>
             </div>
-            <div id="aiRhActionsList" style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 290px; overflow-y: auto;"></div>
+            <div id="aiRhActionsList" style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 300px; overflow-y: auto;"></div>
+            
+            <!-- REFINAMENTO DO PLANO SEM REENVIAR FOTOS -->
+            <div style="display: flex; gap: 0.45rem; margin-top: 0.65rem; padding-top: 0.65rem; border-top: 1px dashed var(--border-color);">
+              <input type="text" id="aiRhRefineInput" style="flex: 1; font-size: 0.8rem;" placeholder="Quer ajustar algo no plano? Ex: 'o Flash não desconta', 'mude a data do 13º para dia 19'..." onkeydown="if(event.key==='Enter') refineAiRhPlan()">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnAiRhRefine" onclick="refineAiRhPlan()">🔄 Recalcular Plano</button>
+            </div>
             <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 0.4rem;">
-              💡 Você pode editar qualquer valor acima antes de aplicar. Antes de salvar, o sistema guarda um <strong>Backup Automático</strong> na nuvem caso queira desfazer.
+              🛡️ Um <strong>Backup Automático</strong> é salvo antes de aplicar. Você pode desfazer pelo botão 🛟 no topo se precisar.
             </div>
           </div>
         </div>
       </div>
 
-      <!-- ABA 3: CONSULTOR E SIMULADOR -->
+      <!-- ABA 3: CONSULTOR E SIMULADOR COM AÇÕES DIRETAS -->
       <div class="modal-body" id="aiBodyConsultor" style="display: none;">
         <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
-          <button type="button" class="btn btn-secondary btn-sm" onclick="askAiQuick('Faça um Raio-X completo do meu mês atual e aponte onde posso economizar.')">📊 Raio-X do Mês</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="askAiQuick('Faça um Raio-X completo do meu mês atual e dos próximos 2 meses, apontando onde posso economizar.')">📊 Raio-X Multi-Mês</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="askAiQuick('Analise o equilíbrio entre meus Ciclos 1, 2 e 3 deste mês e sugira como evitar saldo negativo.')">⚖️ Otimizar Ciclos</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="askAiQuick('Simule: se eu fizer uma compra de R$ 900 em 3x hoje, qual cartão tem limite e como ficam os próximos meses?')">💳 Simular Compra</button>
         </div>
         <div id="aiChatHistory" class="ai-chat-box">
-          <div class="ai-msg-bot">Olá! Já estou lendo os números do mês de <strong><span id="aiChatMonthRef"></span></strong> (saldo anterior, ciclos, cartões e despesas). O que você quer simular ou analisar?</div>
+          <div class="ai-msg-bot">Olá! Já estou lendo seus dados de <strong><span id="aiChatMonthRef"></span></strong> e dos próximos meses (ciclos, cartões, receitas e despesas). Você pode pedir análises, simulações ou até pedir para eu <strong>criar/alterar lançamentos</strong> direto por aqui!</div>
+        </div>
+        <div id="aiChatPendingActionsWrap" style="display: none; flex-direction: column; gap: 0.45rem; background: var(--bg-tertiary); border: 1px solid var(--accent-blue); border-radius: 0.55rem; padding: 0.7rem;">
+          <div class="flex-between">
+            <strong style="font-size: 0.8rem; color: var(--accent-blue);">⚡ Ações sugeridas pelo Consultor:</strong>
+            <div style="display: flex; gap: 0.35rem;">
+              <button type="button" class="btn btn-success btn-sm" onclick="applyChatSuggestedActions()">✅ Aplicar no Sistema</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="dismissChatSuggestedActions()">Ignorar</button>
+            </div>
+          </div>
+          <div id="aiChatPendingActionsList" style="display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.78rem;"></div>
         </div>
         <div style="display: flex; gap: 0.5rem;">
-          <input type="text" id="aiChatInput" style="flex: 1;" placeholder="Pergunte sobre seus gastos, parcelas ou simulações..." onkeydown="if(event.key==='Enter') sendAiChat()">
+          <input type="text" id="aiChatInput" style="flex: 1;" placeholder="Pergunte, simule ou peça para ajustar alguma conta/receita..." onkeydown="if(event.key==='Enter') sendAiChat()">
           <button type="button" class="btn btn-ai" id="btnAiChatSend" onclick="sendAiChat()">Enviar</button>
         </div>
       </div>
@@ -424,8 +448,8 @@
         <div id="aiAuditResult" style="margin-top: 0.5rem; font-size: 0.85rem; line-height: 1.5; max-height: 300px; overflow-y: auto;"></div>
       </div>
 
-      <div class="modal-footer">
-        <span style="font-size: 0.72rem; color: var(--text-muted); margin-right: auto;">🔒 Conectado via Cloudflare Worker Seguro</span>
+      <div class="modal-footer" style="flex-wrap: wrap;">
+        <span id="aiStatusFooter" style="font-size: 0.73rem; color: var(--text-muted); margin-right: auto;">🔒 Cloudflare Worker Seguro • Fila automática anti-503 ativa</span>
         <button type="button" class="btn btn-secondary" onclick="closeModal('aiModal')">Fechar</button>
       </div>
     </div>
@@ -689,7 +713,7 @@
 
   <div id="toast">Alterações salvas!</div>
 
-  <script src="app.js?v=3"></script>
-  <script src="gemini.js?v=3"></script>
+  <script src="app.js?v=4"></script>
+  <script src="gemini.js?v=4"></script>
 </body>
 </html>
